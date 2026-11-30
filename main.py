@@ -77,7 +77,10 @@ def map_columns(df):
 
 def encode_features(df):
     data = df.copy()
-    
+    required = ["수면시간", "취침시각", "수면의질", "집중도", "스마트폰"]
+    if any(r not in data.columns for r in required):
+        return pd.DataFrame(), 0, pd.DataFrame()
+
     # 1) 수면시간 숫자 변환
     data["수면시간"] = pd.to_numeric(data["수면시간"], errors="coerce")
     
@@ -137,23 +140,29 @@ def encode_features(df):
     
     return data, raw_count, outliers
 
-# 사이드바: CSV 파일 로드 (업로드 없으면 기본 내장 데이터 자동 사용)
+# 사이드바: CSV 파일 로드 (업로드 파일에 문제가 있으면 자동으로 내장 데이터 사용)
 st.sidebar.header("📂 데이터 설정")
 uploaded_file = st.sidebar.file_uploader("추가 설문 결과 CSV 업로드 (선택)", type=["csv"])
 
+df = pd.DataFrame()
 if uploaded_file is not None:
     try:
         raw_df = pd.read_csv(uploaded_file, encoding="utf-8")
     except UnicodeDecodeError:
         uploaded_file.seek(0)
         raw_df = pd.read_csv(uploaded_file, encoding="cp949")
-    st.sidebar.success("✅ 업로드된 CSV 파일을 사용 중입니다.")
-else:
-    raw_df = pd.read_csv(io.StringIO(DEFAULT_CSV_DATA))
-    st.sidebar.info("📌 수집된 고2 설문 데이터(27명)가 기본 로드되었습니다.")
+    df_mapped = map_columns(raw_df)
+    df, raw_count, outliers = encode_features(df_mapped)
+    if len(df) >= 5:
+        st.sidebar.success("✅ 업로드된 CSV 파일을 사용 중입니다.")
+    else:
+        st.sidebar.warning("⚠️ 업로드된 파일 형식이 맞지 않아 기본 수집 데이터(27명)로 자동 전환했습니다.")
 
-df_mapped = map_columns(raw_df)
-df, raw_count, outliers = encode_features(df_mapped)
+if len(df) < 5:
+    raw_df = pd.read_csv(io.StringIO(DEFAULT_CSV_DATA))
+    df_mapped = map_columns(raw_df)
+    df, raw_count, outliers = encode_features(df_mapped)
+    st.sidebar.info("📌 수집된 고2 설문 데이터(27명)가 기본 로드되었습니다.")
 
 # 사이드바 필터 (취침 시각별 필터링)
 st.sidebar.subheader("🔍 데이터 필터링")
