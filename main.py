@@ -26,7 +26,6 @@ st.markdown("정보 수행평가 데이터 분석 프로젝트 | **분석 방법
 def map_columns(df):
     col_mapping = {}
     for col in df.columns:
-        # 공백과 줄바꿈(\n, \r)을 모두 제거해서 정확하게 매칭
         c = str(col).replace(" ", "").replace("\n", "").replace("\r", "")
         if "수면시간" in c:
             col_mapping[col] = "수면시간"
@@ -45,6 +44,12 @@ def map_columns(df):
 def encode_features(df):
     data = df.copy()
     
+    # 필수 열 존재 여부 확인
+    required = ["수면시간", "취침시각", "수면의질", "집중도", "스마트폰"]
+    missing = [r for r in required if r not in data.columns]
+    if missing:
+        return pd.DataFrame(), 0, pd.DataFrame(), f"필수 열 누락: {missing} (현재 인식된 열: {list(data.columns)})"
+
     # 1) 수면시간 숫자 변환
     data["수면시간"] = pd.to_numeric(data["수면시간"], errors="coerce")
     
@@ -102,7 +107,7 @@ def encode_features(df):
     outliers = data[(data["수면시간"] < 1) | (data["수면시간"] > 15)]
     data = data[(data["수면시간"] >= 1) & (data["수면시간"] <= 15)].copy()
     
-    return data, raw_count, outliers
+    return data, raw_count, outliers, None
 
 # 사이드바: CSV 파일 로드
 st.sidebar.header("📂 데이터 설정")
@@ -116,14 +121,25 @@ if uploaded_file is not None:
         uploaded_file.seek(0)
         raw_df = pd.read_csv(uploaded_file, encoding="cp949")
 else:
-    try:
-        raw_df = pd.read_csv("data.csv", encoding="utf-8")
-    except Exception:
-        st.info("👈 왼쪽 사이드바에서 설문조사 CSV 파일을 업로드하거나, 깃허브에 `data.csv` 파일을 추가해 주세요!")
-        st.stop()
+    for enc in ["utf-8", "cp949", "euc-kr"]:
+        try:
+            raw_df = pd.read_csv("data.csv", encoding=enc)
+            break
+        except Exception:
+            continue
+
+if raw_df is None or len(raw_df) == 0:
+    st.error("🚨 `data.csv` 파일을 읽을 수 없거나 파일이 비어 있습니다! 깃허브의 `data.csv` 안에 27명 설문 데이터가 제대로 들어있는지 확인해 주세요.")
+    st.stop()
 
 df_mapped = map_columns(raw_df)
-df, raw_count, outliers = encode_features(df_mapped)
+df, raw_count, outliers, err_msg = encode_features(df_mapped)
+
+if err_msg or len(df) < 5:
+    st.error(f"🚨 데이터 전처리 중 문제가 발생했습니다: {err_msg or '유효한 데이터 행이 5개 미만입니다.'}")
+    st.write("현재 읽힌 원본 데이터 미리보기:")
+    st.dataframe(raw_df.head(10))
+    st.stop()
 
 # 사이드바 필터 (취침 시각별 필터링)
 st.sidebar.subheader("🔍 데이터 필터링")
@@ -168,7 +184,6 @@ with tab1:
         title="수면 시간 vs 학업 집중도 (점 크기: 수면의 질)"
     )
     
-    # numpy로 직접 단순선형회귀 추세선 추가
     if len(filtered_df) > 1 and filtered_df["수면시간"].nunique() > 1:
         m, b = np.polyfit(filtered_df["수면시간"], filtered_df["집중도_점수"], 1)
         x_range = np.linspace(filtered_df["수면시간"].min(), filtered_df["수면시간"].max(), 50)
@@ -215,20 +230,16 @@ with tab1:
 with tab2:
     st.subheader("🔬 10단계 머신러닝 회귀 분석 리포트")
     
-    # 2. 변수 선택
     features = ["수면시간", "취침시각_점수", "수면의질_점수", "스마트폰_점수"]
     X = df[features]
     y = df["집중도_점수"]
 
-    # 4. 분할 (Train 80% / Test 20%)
     X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.2, random_state=42)
 
-    # 스케일링
     scaler = StandardScaler()
     X_train_scaled = scaler.fit_transform(X_train)
     X_test_scaled = scaler.transform(X_test)
 
-    # 5. 기준선 & 6. 후보 모델 학습
     models = {
         "기준선 (평균 예측 Dummy)": DummyRegressor(strategy="mean"),
         "다중 선형 회귀 (Linear Regression)": LinearRegression(),
@@ -259,7 +270,6 @@ with tab2:
     st.dataframe(res_df, use_container_width=True)
     st.caption("※ RMSE와 MAE는 낮을수록 예측이 정확함을 의미하며, 기준선 모델보다 오차가 낮아야 유의미한 학습이 이루어진 것입니다.")
 
-    # 9. 해석: 다중 선형 회귀 계수 시각화
     st.markdown("#### ② 변수별 영향력 해석 (단계 9: 표준화 회귀 계수)")
     lr_model = trained_models["다중 선형 회귀 (Linear Regression)"]
     coef_df = pd.DataFrame({
@@ -274,7 +284,6 @@ with tab2:
     )
     st.plotly_chart(fig_coef, use_container_width=True)
 
-    # 10. 한계 점검
     st.markdown("#### ③ 연구의 한계점 및 꼬리질문 방어 요약 (단계 10)")
     st.info("""
     * **이상치 전처리:** 수집된 27명 중 수면 시간을 '25시간'으로 기입한 비현실적 이상치 1건을 제거하여 26명의 유효 표본으로 분석했습니다.
