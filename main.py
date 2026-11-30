@@ -26,7 +26,8 @@ st.markdown("정보 수행평가 데이터 분석 프로젝트 | **분석 방법
 def map_columns(df):
     col_mapping = {}
     for col in df.columns:
-        c = str(col).replace(" ", "")
+        # 공백과 줄바꿈(\n, \r)을 모두 제거해서 정확하게 매칭
+        c = str(col).replace(" ", "").replace("\n", "").replace("\r", "")
         if "수면시간" in c:
             col_mapping[col] = "수면시간"
         elif "잠자리" in c or "취침" in c:
@@ -35,7 +36,7 @@ def map_columns(df):
             col_mapping[col] = "수면의질"
         elif "집중도" in c:
             col_mapping[col] = "집중도"
-        elif "졸은교시" in c:
+        elif "졸은교시" in c or "엎드려" in c:
             col_mapping[col] = "졸은교시"
         elif "스마트폰" in c:
             col_mapping[col] = "스마트폰"
@@ -61,7 +62,7 @@ def encode_features(df):
     else:
         data["수면의질_점수"] = pd.to_numeric(data["수면의질"], errors="coerce")
 
-    # 3) 집중도 텍스트 -> 점수 변환 (예: "2점 (살짝 집중 못함)" -> 앞자리 숫자 2 추출)
+    # 3) 집중도 텍스트 -> 점수 변환 ("2점 (살짝 집중 못함)" -> 2)
     if data["집중도"].dtype == object:
         data["집중도_점수"] = data["집중도"].astype(str).str.extract(r"(\d+)").astype(float)
     else:
@@ -91,11 +92,11 @@ def encode_features(df):
     data["스마트폰"] = data["스마트폰"].astype(str).str.strip()
     data["스마트폰_점수"] = data["스마트폰"].map(phone_map).fillna(2)
 
-    # 6) 졸은교시 인코딩 (보조 시각화용)
+    # 6) 졸은교시 인코딩
     if "졸은교시" in data.columns:
         data["졸은교시_수"] = data["졸은교시"].astype(str).str.extract(r"(\d+)").astype(float).fillna(0)
 
-    # 7) 이상치 제거 기록 (예: 수면시간 25시간 등 비현실적 응답)
+    # 7) 이상치 제거 기록 (수면시간 25시간 등 비현실적 응답)
     raw_count = len(data)
     data = data.dropna(subset=["수면시간", "수면의질_점수", "집중도_점수"])
     outliers = data[(data["수면시간"] < 1) | (data["수면시간"] > 15)]
@@ -167,7 +168,7 @@ with tab1:
         title="수면 시간 vs 학업 집중도 (점 크기: 수면의 질)"
     )
     
-    # statsmodels 없이 numpy로 직접 단순선형회귀 추세선 추가
+    # numpy로 직접 단순선형회귀 추세선 추가
     if len(filtered_df) > 1 and filtered_df["수면시간"].nunique() > 1:
         m, b = np.polyfit(filtered_df["수면시간"], filtered_df["집중도_점수"], 1)
         x_range = np.linspace(filtered_df["수면시간"].min(), filtered_df["수면시간"].max(), 50)
